@@ -284,6 +284,8 @@ label { font-size: 14px; font-weight: 500; }
   overflow-wrap: anywhere;
 }
 .path dd b { font-weight: 700; color: var(--board-text); }
+.path dd.gain { color: var(--board-gain); }
+.path dd.loss { color: var(--board-loss); }
 .tag {
   display: none;
   padding: 3px 6px;
@@ -434,6 +436,75 @@ label { font-size: 14px; font-weight: 500; }
     <p class="even" id="even"></p>
   </section>
 
+  <section class="card">
+    <div class="card-head">
+      <h2>Потеря на обмене EUR → USD</h2>
+      <span class="step">момент обмена</span>
+    </div>
+    <p class="hint">Покрыта ли потеря на обменнике ростом USD → RUB. Блок не связан с полями выше: числа вводятся здесь или берутся кнопкой один раз. После обмена меняйте только курс «сейчас в банке».</p>
+    <button type="button" class="btn" id="fixFill">Взять значения из полей выше</button>
+    <div class="group">
+      <label for="fixAmount">Сумма обмена</label>
+      <div class="field">
+        <input id="fixAmount" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next">
+        <span class="unit">€</span>
+      </div>
+    </div>
+    <div class="group">
+      <label for="fixEurusd">Обменник EUR → USD</label>
+      <div class="field">
+        <input id="fixEurusd" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next">
+        <span class="unit">$ за 1 €</span>
+      </div>
+    </div>
+    <div class="group">
+      <label for="fixBench">Биржевой курс EUR/USD</label>
+      <div class="field">
+        <input id="fixBench" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next">
+        <span class="unit">$ за 1 €</span>
+      </div>
+    </div>
+    <div class="group">
+      <label for="fixUsdrub">USD → RUB в момент обмена</label>
+      <div class="field">
+        <input id="fixUsdrub" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="next">
+        <span class="unit">₽ за 1 $</span>
+      </div>
+    </div>
+    <div class="group">
+      <label for="fixNow">USD → RUB сейчас в банке</label>
+      <div class="field">
+        <input id="fixNow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" enterkeyhint="done">
+        <span class="unit">₽ за 1 $</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="board empty" id="cover" aria-live="polite">
+    <p class="verdict" id="covVerdict"></p>
+    <p class="big"><span id="covRate">—</span><span class="big-unit">₽</span></p>
+    <p class="big-sub" id="covSub"></p>
+    <div class="breakeven">
+      <p class="be-label">Сейчас USD → RUB</p>
+      <p class="be-val"><span id="covNow">—</span> ₽</p>
+      <p class="be-note" id="covNote"></p>
+    </div>
+    <dl class="paths">
+      <div class="path">
+        <dt>Потеря на обменнике</dt>
+        <dd id="covLoss">—</dd>
+      </div>
+      <div class="path">
+        <dt>Получено</dt>
+        <dd id="covGot">—</dd>
+      </div>
+      <div class="path">
+        <dt>Плюс или минус сейчас</dt>
+        <dd id="covResult">—</dd>
+      </div>
+    </dl>
+  </section>
+
   <details class="card how">
     <summary>Как считается</summary>
     <ul>
@@ -443,6 +514,9 @@ label { font-size: 14px; font-weight: 500; }
       <li>Безубыточный курс USD→RUB: <code>EUR→RUB ÷ EUR→USD</code>. При таком курсе обе цепочки дают одинаково рублей.</li>
       <li>Фактический курс прямого обмена: <code>EUR→RUB ÷ USD→RUB</code>. Столько долларов вы как бы получаете за 1 евро.</li>
       <li>Потери к бирже: <code>€ = Сумма × (1 − фактический курс ÷ биржевой)</code></li>
+      <li>Потеря на обменнике: <code>$ = Сумма × (биржевой − EUR→USD)</code></li>
+      <li>Курс USD→RUB, покрывающий потерю: <code>USD→RUB в момент обмена × биржевой ÷ EUR→USD</code>. При нём полученные доллары дают столько рублей, сколько дали бы доллары по биржевому курсу в момент обмена.</li>
+      <li>Плюс или минус сейчас: <code>₽ = Сумма × EUR→USD × USD→RUB сейчас − Сумма × биржевой × USD→RUB в момент обмена</code></li>
       <li>Вводите курсы покупки обменника: по ним обменник покупает у вас валюту.</li>
     </ul>
   </details>
@@ -454,6 +528,9 @@ label { font-size: 14px; font-weight: 500; }
 (() => {
   const KEY = 'eur-chain-calc.v1';
   const FIELDS = ['amount', 'bench', 'eurusd', 'usdrub', 'eurrub'];
+  // The loss block keeps its own numbers. The upper fields only reach it through the button, using this map.
+  const FIX_FROM = { fixAmount: 'amount', fixEurusd: 'eurusd', fixBench: 'bench', fixUsdrub: 'usdrub', fixNow: 'usdrub' };
+  const FIX_FIELDS = Object.keys(FIX_FROM);
   const EXAMPLE = { amount: '1000', bench: '1,1200', eurusd: '1,0900', usdrub: '81,00', eurrub: '89,50' };
   const SOURCES = {
     usdt: {
@@ -494,12 +571,14 @@ label { font-size: 14px; font-weight: 500; }
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
   };
 
+  const markInvalid = (list, v) => list.forEach((f) => {
+    const raw = String(state[f] ?? '').trim();
+    $(f).setAttribute('aria-invalid', String(raw !== '' && Number.isNaN(v[f])));
+  });
+
   function render() {
     const v = Object.fromEntries(FIELDS.map((f) => [f, num(state[f])]));
-    FIELDS.forEach((f) => {
-      const raw = String(state[f] ?? '').trim();
-      $(f).setAttribute('aria-invalid', String(raw !== '' && Number.isNaN(v[f])));
-    });
+    markInvalid(FIELDS, v);
     $('exampleNote').hidden = state.touched;
 
     const { amount: A, eurusd: K, usdrub: U, eurrub: E } = v;
@@ -559,6 +638,68 @@ label { font-size: 14px; font-weight: 500; }
     $('path2').classList.toggle('best', !equal && rel < 0);
 
     renderScale(v);
+  }
+
+  function renderCover() {
+    const v = Object.fromEntries(FIX_FIELDS.map((f) => [f, num(state[f])]));
+    markInvalid(FIX_FIELDS, v);
+    const { fixAmount: A, fixEurusd: K, fixBench: B, fixUsdrub: U, fixNow: now } = v;
+    const board = $('cover');
+    $('covNow').textContent = Number.isNaN(now) ? '—' : fmt(now, 2);
+
+    if ([A, K, B, U].some(Number.isNaN)) {
+      board.classList.add('empty');
+      board.classList.remove('loss', 'gain');
+      $('covVerdict').textContent = 'Введите сумму и три курса на момент обмена';
+      $('covRate').textContent = '—';
+      $('covSub').textContent = '';
+      $('covNote').textContent = '';
+      $('covLoss').textContent = '—';
+      $('covGot').textContent = '—';
+      $('covResult').textContent = '—';
+      $('covResult').className = '';
+      return;
+    }
+    board.classList.remove('empty');
+
+    // USD→RUB at which the dollars received give as many rubles as the benchmark dollars gave at the time of the exchange.
+    const target = U * B / K;
+    const rise = target - U;
+    const pct = fmt(Math.abs(rise / U) * 100, 2);
+    const equal = Math.abs(rise) < 0.005;
+    const usdDiff = A * Math.abs(B - K);
+    const money = `${fmt(usdDiff, 2)} $ · ${fmt(usdDiff / B, 2)} € · ${fmt(usdDiff * U, 0)} ₽`;
+
+    $('covRate').textContent = fmt(target, 2);
+    if (equal) {
+      $('covVerdict').textContent = 'Потери нет: курс обменника равен биржевому';
+      $('covSub').textContent = `курс на момент обмена ${fmt(U, 2)} ₽`;
+      $('covLoss').textContent = 'нет';
+    } else if (rise > 0) {
+      $('covVerdict').textContent = 'USD → RUB, чтобы покрыть потерю курс должен быть';
+      $('covSub').textContent = `рост на ${fmt(rise, 2)} ₽ (+${pct} %) от ${fmt(U, 2)} ₽`;
+      $('covLoss').textContent = money;
+    } else {
+      $('covVerdict').textContent = 'Потери нет: обменник дал лучше биржи';
+      $('covSub').textContent = `запас: курс может упасть на ${fmt(-rise, 2)} ₽ (−${pct} %) от ${fmt(U, 2)} ₽`;
+      $('covLoss').textContent = 'нет, выгода ' + money;
+    }
+    $('covGot').textContent = `${fmt(A * K, 2)} $, по бирже ${fmt(A * B, 2)} $`;
+
+    const gap = target - now;
+    const reached = gap < 0.005;
+    board.classList.toggle('gain', !Number.isNaN(now) && reached);
+    board.classList.toggle('loss', !Number.isNaN(now) && !reached);
+    if (Number.isNaN(now)) $('covNote').textContent = 'введите курс сейчас в банке';
+    else if (!reached) $('covNote').textContent = `не хватает ${fmt(gap, 2)} ₽`;
+    else if (gap > -0.005) $('covNote').textContent = 'курс как раз нужный';
+    else $('covNote').textContent = `${rise > 0 ? 'потеря покрыта, запас' : 'запас'} ${fmt(-gap, 2)} ₽`;
+
+    // Rubles at today's rate against the rubles the benchmark dollars gave at the time of the exchange.
+    const result = Math.round(A * K * now - A * B * U);
+    const sign = result > 0 ? '+' : result < 0 ? '−' : '';
+    $('covResult').textContent = Number.isNaN(now) ? '—' : `${sign}${fmt(Math.abs(result), 0)} ₽`;
+    $('covResult').className = result > 0 ? 'gain' : result < 0 ? 'loss' : '';
   }
 
   function renderScale({ amount: A, bench: B, eurusd: K, usdrub: U, eurrub: E }) {
@@ -687,6 +828,14 @@ label { font-size: 14px; font-weight: 500; }
     renderStatus(ok ? undefined : 'failed');
   }
 
+  const nextOnEnter = (list, i) => (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const next = list[i + 1];
+    if (next) $(next).focus();
+    else e.target.blur();
+  };
+
   FIELDS.forEach((f, i) => {
     const el = $(f);
     el.value = state[f] ?? '';
@@ -702,13 +851,42 @@ label { font-size: 14px; font-weight: 500; }
       save();
       render();
     });
-    el.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      const next = FIELDS[i + 1];
-      if (next) $(next).focus();
-      else el.blur();
+    el.addEventListener('keydown', nextOnEnter(FIELDS, i));
+  });
+
+  FIX_FIELDS.forEach((f, i) => {
+    const el = $(f);
+    el.value = state[f] ?? '';
+    el.addEventListener('input', () => {
+      state[f] = el.value;
+      save();
+      renderCover();
     });
+    el.addEventListener('keydown', nextOnEnter(FIX_FIELDS, i));
+  });
+
+  // Replacing saved numbers takes a second tap: the rates of a past exchange could not be restored.
+  const fillBtn = $('fixFill');
+  const fillLabel = fillBtn.textContent;
+  let fillTimer = 0;
+  const disarmFill = () => {
+    clearTimeout(fillTimer);
+    fillTimer = 0;
+    fillBtn.textContent = fillLabel;
+  };
+  fillBtn.addEventListener('click', () => {
+    if (!fillTimer && FIX_FIELDS.some((f) => String(state[f] ?? '').trim())) {
+      fillBtn.textContent = 'Заменить? Нажмите ещё раз';
+      fillTimer = setTimeout(disarmFill, 4000);
+      return;
+    }
+    disarmFill();
+    FIX_FIELDS.forEach((f) => {
+      state[f] = state[FIX_FROM[f]] ?? '';
+      $(f).value = state[f];
+    });
+    save();
+    renderCover();
   });
 
   const paintSource = () => {
@@ -727,6 +905,7 @@ label { font-size: 14px; font-weight: 500; }
 
   paintSource();
   render();
+  renderCover();
   renderStatus();
   refreshBench();
 })();

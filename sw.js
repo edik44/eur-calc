@@ -1,6 +1,6 @@
 // Offline copy of the calculator for the home-screen app.
-// build-web.ps1 replaces 4fdd7daa30b9 with a hash of the files, so every rebuild installs a fresh copy.
-const CACHE = 'eurcalc-4fdd7daa30b9';
+// build-web.ps1 replaces 73be26196ad9 with a hash of the files, so every rebuild installs a fresh copy.
+const CACHE = 'eurcalc-73be26196ad9';
 const FONTS = 'eurcalc-fonts';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
